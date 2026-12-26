@@ -30,3 +30,4 @@ jobs:
             dependencies
             auto-merge
           commit-msg: "chore(flake): update flake.lock"
+

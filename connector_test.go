@@ -10,15 +10,20 @@ import (
 	"github.com/pgx-contrib/pgxaws"
 )
 
-func ExampleConnector() {
-	config, err := pgxpool.ParseConfig(os.Getenv("PGX_DATABASE_URL"))
+func ExampleNewConnector() {
+	dsn := os.Getenv("PGX_DATABASE_URL")
+	if dsn == "" {
+		return
+	}
+
+	config, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		panic(err)
 	}
 
-	ctx := context.TODO()
+	ctx := context.Background()
 	// Create a new pgxaws.Connector
-	connector, err := pgxaws.Connect(ctx)
+	connector, err := pgxaws.NewConnector(ctx)
 	if err != nil {
 		panic(err)
 	}
