@@ -24,9 +24,20 @@ jobs:
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@v23
 
+      - name: Setup Cachix
+        uses: cachix/cachix-action@v18
+        with:
+          name: ralch
+          # Read only: this repository fetches what the repositories it depends on push.
+          skipPush: true
+
+
+      - name: Run Vet
+        run: nix develop --command go vet ./...
+
       - name: Run Tests
         run: |
-          nix develop --command go tool ginkgo run -r \
+          nix develop --command go tool ginkgo run -r --race \
             -coverprofile=coverage.out -covermode=atomic ./...
 
       - name: Run Octocov

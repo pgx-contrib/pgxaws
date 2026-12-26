@@ -25,7 +25,7 @@ type DynamoQuery struct {
 	ExpireAt time.Time `dynamo:"query_expire_at,unixtime"`
 }
 
-var _ pgxcache.QueryCacher = &DynamoQueryCacher{}
+var _ pgxcache.QueryCacher = (*DynamoQueryCacher)(nil)
 
 // DynamoQueryCacher implements pgxcache.QueryCacher interface to use DynamoDB.
 type DynamoQueryCacher struct {
@@ -134,7 +134,7 @@ func (r *DynamoQueryCacher) Reset(ctx context.Context) error {
 // S3 normalises user-defined metadata keys to lowercase on write.
 const metaKeyExpiresAt = "expires-at"
 
-var _ pgxcache.QueryCacher = &S3QueryCacher{}
+var _ pgxcache.QueryCacher = (*S3QueryCacher)(nil)
 
 // S3QueryCacher implements pgxcache.QueryCacher interface to use S3.
 type S3QueryCacher struct {
