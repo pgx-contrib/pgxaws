@@ -14,7 +14,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/onsi/ginkgo/v2 v2.38.0
 	github.com/onsi/gomega v1.46.0
-	github.com/pgx-contrib/pgxcache v0.0.0-20261110055155-325260075930
+	github.com/pgx-contrib/pgxcache v0.0.0-20261226071122-dd835e4f3803
 )
 
 require (

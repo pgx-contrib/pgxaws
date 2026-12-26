@@ -101,8 +101,8 @@ github.com/onsi/ginkgo/v2 v2.38.0 h1:kKIXBVu8Leer+emS1ibLtG1oF3Pk4fRRwOpcoBy1vPc
 github.com/onsi/ginkgo/v2 v2.38.0/go.mod h1:g2QOFkfSCmiM4V6Vid5+ncrIvGhyeiyFwAM7bCwzAJg=
 github.com/onsi/gomega v1.46.0 h1:THQwhe8LC6x+lXVH2YVke5asCzNQstAtRQ4YDyWmRks=
 github.com/onsi/gomega v1.46.0/go.mod h1:1AlNjg7LlWHAPZ1sb4dQZajlE80od5Z2gJzxToZVsxk=
-github.com/pgx-contrib/pgxcache v0.0.0-20261110055155-325260075930 h1:V63begY0PhRp0Y8PMa+49GuMronTmk8C46TIfnrId4k=
-github.com/pgx-contrib/pgxcache v0.0.0-20261110055155-325260075930/go.mod h1:EBka7nUVwzSUGy+QPkxyyK/DUMJ/enu07sz41LctnQ8=
+github.com/pgx-contrib/pgxcache v0.0.0-20261226071122-dd835e4f3803 h1:74nUB8538scLlEVVKOGitoSH/RgbmVuaBrMt+TF9T+4=
+github.com/pgx-contrib/pgxcache v0.0.0-20261226071122-dd835e4f3803/go.mod h1:kPiQDvXV6N3mZ1rOMpFFzH7aR4PzYfa73Lk7dmY3SOU=
 github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/rogpeppe/go-internal v1.16.0 h1:O9DK+vNMDVGLr2BeZqmpLeMjiMNkuXfcqntWbZV6S5g=
