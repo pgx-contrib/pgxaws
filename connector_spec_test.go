@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/smithy-go/logging"
 	"github.com/jackc/pgx/v5"
 	. "github.com/onsi/ginkgo/v2"
@@ -18,6 +20,12 @@ type staticAuthorizer string
 func (s staticAuthorizer) Authorize(context.Context, *pgx.ConnConfig) (*string, error) {
 	v := string(s)
 	return &v, nil
+}
+
+type funcAuthorizer func(context.Context, *pgx.ConnConfig) (*string, error)
+
+func (f funcAuthorizer) Authorize(ctx context.Context, cfg *pgx.ConnConfig) (*string, error) {
+	return f(ctx, cfg)
 }
 
 // staticCredentials returns a CredentialsProvider backed by fixed dummy keys.
@@ -284,6 +292,26 @@ var _ = Describe("Connector", func() {
 
 	// -------------------------------------------------------------------------
 	Describe("Options", func() {
+		It("creates a Connector via NewConnector with WithAWSOptions and WithLogger", func() {
+			logger := &captureLogger{}
+			c, err := NewConnector(
+				ctx,
+				nil,
+				WithAWSOptions(
+					nil,
+					config.WithRegion("us-west-2"),
+					config.WithCredentialsProvider(staticCredentials()),
+				),
+				WithLogger(logger),
+				WithRefreshInterval(5*time.Minute),
+			)
+			Expect(err).NotTo(HaveOccurred())
+			defer func() { Expect(c.Close()).To(Succeed()) }()
+
+			Expect(c.config.Region).To(Equal("us-west-2"))
+			Expect(c.connOpts().refreshInterval).To(Equal(5 * time.Minute))
+		})
+
 		It("applies WithAuthorizer, WithRefreshInterval, and WithLogger while skipping nils", func() {
 			customAuth := staticAuthorizer("custom-token")
 			logger := &captureLogger{}
@@ -308,6 +336,41 @@ var _ = Describe("Connector", func() {
 			cfg.User = "app"
 			Expect(c.BeforeConnect(ctx, cfg)).To(Succeed())
 			Expect(cfg.Password).To(Equal("custom-token"))
+		})
+
+		It("refreshes tokens in background session and logs refresh errors without dropping cached token", func() {
+			logger := &captureLogger{}
+			var calls atomic.Int32
+			auth := funcAuthorizer(func(context.Context, *pgx.ConnConfig) (*string, error) {
+				n := calls.Add(1)
+				if n == 2 {
+					return nil, fmt.Errorf("transient%%error")
+				}
+				tok := fmt.Sprintf("tok-%d", n)
+				return &tok, nil
+			})
+
+			c := &Connector{
+				opts: newConnectorConfig(
+					WithAuthorizer(auth),
+					WithRefreshInterval(15*time.Millisecond),
+					WithLogger(logger),
+				),
+				config: aws.Config{Logger: logger},
+			}
+			defer func() { Expect(c.Close()).To(Succeed()) }()
+
+			cfg := rdsConfig()
+			Expect(c.BeforeConnect(ctx, cfg)).To(Succeed())
+			Expect(cfg.Password).To(Equal("tok-1"))
+
+			Eventually(func() string {
+				next := rdsConfig()
+				_ = c.BeforeConnect(ctx, next)
+				return next.Password
+			}, "1s", "10ms").Should(Equal("tok-3"))
+
+			Expect(logger.entries()).NotTo(BeEmpty())
 		})
 	})
 

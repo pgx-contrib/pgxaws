@@ -1,6 +1,5 @@
-// Package pgxaws provides AWS integrations for pgx v5, including IAM
-// authentication for Amazon RDS and Aurora DSQL, and pgxcache backends for
-// DynamoDB and S3.
+// Package pgxaws provides AWS IAM authentication for pgx v5, supporting
+// Amazon RDS and Aurora DSQL connections.
 package pgxaws
 
 import (
@@ -42,7 +41,7 @@ type Connector struct {
 }
 
 // NewConnector creates a new [Connector] configured with opts.
-func NewConnector(ctx context.Context, opts ...ConnectorOption) (*Connector, error) {
+func NewConnector(ctx context.Context, opts ...Option) (*Connector, error) {
 	c := newConnectorConfig(opts...)
 
 	// Prepend a no-op logger as the default; caller-supplied options that set
