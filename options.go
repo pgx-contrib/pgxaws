@@ -9,8 +9,8 @@ import (
 
 const defaultRefreshInterval = 10 * time.Minute
 
-// ConnectorOption configures a [Connector].
-type ConnectorOption func(*connectorConfig)
+// Option configures a [Connector].
+type Option func(*connectorConfig)
 
 type connectorConfig struct {
 	awsOptions      []func(*config.LoadOptions) error
@@ -25,7 +25,7 @@ func defaultConnectorConfig() *connectorConfig {
 	}
 }
 
-func newConnectorConfig(opts ...ConnectorOption) *connectorConfig {
+func newConnectorConfig(opts ...Option) *connectorConfig {
 	cfg := defaultConnectorConfig()
 	for _, opt := range opts {
 		if opt != nil {
@@ -37,7 +37,7 @@ func newConnectorConfig(opts ...ConnectorOption) *connectorConfig {
 
 // WithAWSOptions appends AWS SDK v2 [config.LoadOptions] modifiers used when
 // loading the AWS configuration in [NewConnector].
-func WithAWSOptions(opts ...func(*config.LoadOptions) error) ConnectorOption {
+func WithAWSOptions(opts ...func(*config.LoadOptions) error) Option {
 	return func(c *connectorConfig) {
 		for _, opt := range opts {
 			if opt != nil {
@@ -49,7 +49,7 @@ func WithAWSOptions(opts ...func(*config.LoadOptions) error) ConnectorOption {
 
 // WithAuthorizer sets a custom [Authorizer], overriding automatic RDS/DSQL
 // host detection. Nil values are ignored.
-func WithAuthorizer(auth Authorizer) ConnectorOption {
+func WithAuthorizer(auth Authorizer) Option {
 	return func(c *connectorConfig) {
 		if auth != nil {
 			c.authorizer = auth
@@ -59,7 +59,7 @@ func WithAuthorizer(auth Authorizer) ConnectorOption {
 
 // WithRefreshInterval sets how often cached IAM auth tokens are refreshed in
 // the background. Values <= 0 are ignored. Defaults to 10m.
-func WithRefreshInterval(d time.Duration) ConnectorOption {
+func WithRefreshInterval(d time.Duration) Option {
 	return func(c *connectorConfig) {
 		if d > 0 {
 			c.refreshInterval = d
@@ -68,39 +68,10 @@ func WithRefreshInterval(d time.Duration) ConnectorOption {
 }
 
 // WithLogger sets the Smithy logger used by [Connector]. Nil values are ignored.
-func WithLogger(logger logging.Logger) ConnectorOption {
+func WithLogger(logger logging.Logger) Option {
 	return func(c *connectorConfig) {
 		if logger != nil {
 			c.logger = logger
-		}
-	}
-}
-
-// CacherOption configures an AWS [pgxcache.QueryCacher] implementation.
-type CacherOption func(*cacherConfig)
-
-type cacherConfig struct {
-	awsOptions []func(*config.LoadOptions) error
-}
-
-func newCacherConfig(opts ...CacherOption) *cacherConfig {
-	cfg := &cacherConfig{}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(cfg)
-		}
-	}
-	return cfg
-}
-
-// WithCacherAWSOptions appends AWS SDK v2 [config.LoadOptions] modifiers used
-// when a cacher constructor loads the default AWS configuration.
-func WithCacherAWSOptions(opts ...func(*config.LoadOptions) error) CacherOption {
-	return func(c *cacherConfig) {
-		for _, opt := range opts {
-			if opt != nil {
-				c.awsOptions = append(c.awsOptions, opt)
-			}
 		}
 	}
 }

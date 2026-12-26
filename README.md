@@ -8,14 +8,15 @@
 [![pgx](https://img.shields.io/badge/pgx-v5-blue)](https://github.com/jackc/pgx)
 [![AWS](https://img.shields.io/badge/AWS-SDK_v2-orange)](https://github.com/aws/aws-sdk-go-v2)
 
-AWS IAM authentication for [pgx v5](https://github.com/jackc/pgx), supporting Amazon RDS and Aurora DSQL connections, plus query caching backends using DynamoDB and S3.
+AWS IAM authentication for [pgx v5](https://github.com/jackc/pgx), supporting Amazon RDS and Aurora DSQL connections.
+
+> Looking for DynamoDB or S3 query caching? Those backends moved to [`github.com/pgx-contrib/pgxcache/aws`](https://github.com/pgx-contrib/pgxcache/tree/main/aws).
 
 ## Features
 
 - **IAM Authentication** for Amazon RDS and Aurora DSQL via `pgx.ConnConfig.BeforeConnect`
-- **Automatic token refresh** — tokens are renewed every 10 minutes in the background
-- **DynamoQueryCacher** — query result caching backed by DynamoDB (implements [pgxcache](https://github.com/pgx-contrib/pgxcache))
-- **S3QueryCacher** — query result caching backed by S3 (implements [pgxcache](https://github.com/pgx-contrib/pgxcache))
+- **Automatic token refresh** — per-endpoint tokens are renewed every 10 minutes in the background (configurable via `WithRefreshInterval`)
+- **Functional `Option` API** — `WithAWSOptions`, `WithAuthorizer`, `WithRefreshInterval`, `WithLogger`
 
 ## Installation
 
@@ -35,7 +36,7 @@ if err != nil {
     panic(err)
 }
 
-ctx := context.TODO()
+ctx := context.Background()
 // Create a new pgxaws.Connector
 connector, err := pgxaws.NewConnector(ctx)
 if err != nil {
@@ -72,44 +73,6 @@ for rows.Next() {
 }
 ```
 
-### DynamoQueryCacher
-
-Cache query results in DynamoDB using [pgxcache](https://github.com/pgx-contrib/pgxcache):
-
-```go
-// Create a new cacher
-cacher, err := pgxaws.NewDynamoQueryCacher(ctx, "queries")
-
-// create a new querier
-querier := pgxcache.New(
-    conn,
-    pgxcache.WithCacher(cacher),
-    pgxcache.WithMaxLifetime(30*time.Second),
-    pgxcache.WithMaxRows(1),
-)
-
-rows, err := querier.Query(context.TODO(), "SELECT * from customer")
-```
-
-### S3QueryCacher
-
-Cache query results in S3 using [pgxcache](https://github.com/pgx-contrib/pgxcache):
-
-```go
-// Create a new cacher
-cacher, err := pgxaws.NewS3QueryCacher(ctx, "queries")
-
-// create a new querier
-querier := pgxcache.New(
-    conn,
-    pgxcache.WithCacher(cacher),
-    pgxcache.WithMaxLifetime(30*time.Second),
-    pgxcache.WithMaxRows(1),
-)
-
-rows, err := querier.Query(context.TODO(), "SELECT * from customer")
-```
-
 ## Development
 
 ### DevContainer
@@ -132,14 +95,12 @@ go tool ginkgo run -r
 
 ```bash
 # Unit tests only (no database required)
-go tool ginkgo run -r
+go tool ginkgo run -r --race
 
 # With integration tests
 export PGX_DATABASE_URL="postgres://localhost/pgxaws?sslmode=disable"
-go tool ginkgo run -r
+go tool ginkgo run -r --race
 ```
-
-Integration tests require real AWS infrastructure (RDS/DSQL/DynamoDB/S3) and are skipped automatically when credentials are not set.
 
 ## License
 
