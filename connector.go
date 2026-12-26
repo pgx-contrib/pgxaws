@@ -1,9 +1,13 @@
+// Package pgxaws provides AWS integrations for pgx v5, including IAM
+// authentication for Amazon RDS and Aurora DSQL, and pgxcache backends for
+// DynamoDB and S3.
 package pgxaws
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,6 +18,8 @@ import (
 	"github.com/aws/smithy-go/logging"
 	"github.com/jackc/pgx/v5"
 )
+
+var _ io.Closer = (*Connector)(nil)
 
 type tokenKey struct {
 	host string
@@ -27,30 +33,49 @@ type tokenSession struct {
 	done   chan struct{}
 }
 
-// Connector connects the pgx to AWS RDS and Aurora DSQL.
+// Connector connects pgx to AWS RDS and Aurora DSQL using IAM authentication.
 type Connector struct {
 	mu       sync.RWMutex
 	sessions map[tokenKey]*tokenSession
 	config   aws.Config
+	opts     *connectorConfig
 }
 
-// Connect creates a new connector.
-func Connect(ctx context.Context, options ...func(*config.LoadOptions) error) (*Connector, error) {
+// NewConnector creates a new [Connector] configured with opts.
+func NewConnector(ctx context.Context, opts ...ConnectorOption) (*Connector, error) {
+	c := newConnectorConfig(opts...)
+
 	// Prepend a no-op logger as the default; caller-supplied options that set
 	// a logger will override it because they are appended after.
-	opts := make([]func(*config.LoadOptions) error, 0, len(options)+1)
-	opts = append(opts, func(opt *config.LoadOptions) error {
+	loadOpts := make([]func(*config.LoadOptions) error, 0, len(c.awsOptions)+2)
+	loadOpts = append(loadOpts, func(opt *config.LoadOptions) error {
 		opt.Logger = logging.Nop{}
 		return nil
 	})
-	opts = append(opts, options...)
+	loadOpts = append(loadOpts, c.awsOptions...)
+	if c.logger != nil {
+		loadOpts = append(loadOpts, func(opt *config.LoadOptions) error {
+			opt.Logger = c.logger
+			return nil
+		})
+	}
 
-	cfg, err := config.LoadDefaultConfig(ctx, opts...)
+	cfg, err := config.LoadDefaultConfig(ctx, loadOpts...)
 	if err != nil {
 		return nil, err
 	}
 
-	return &Connector{config: cfg}, nil
+	return &Connector{
+		config: cfg,
+		opts:   c,
+	}, nil
+}
+
+func (x *Connector) connOpts() *connectorConfig {
+	if x.opts != nil {
+		return x.opts
+	}
+	return defaultConnectorConfig()
 }
 
 func (x *Connector) logf(classification logging.Classification, format string, args ...any) {
@@ -72,7 +97,7 @@ func (x *Connector) BeforeConnect(ctx context.Context, config *pgx.ConnConfig) e
 		x.logf(logging.Debug, "no user set")
 		return nil
 	}
-	if x.config.Region == "" {
+	if x.config.Region == "" && x.connOpts().authorizer == nil {
 		x.logf(logging.Debug, "no region set")
 		return nil
 	}
@@ -139,9 +164,9 @@ func (x *Connector) BeforeConnect(ctx context.Context, config *pgx.ConnConfig) e
 // Close stops all background token refresh goroutines, waits for them to exit,
 // and clears all cached tokens. After Close returns, the connector can be
 // re-used; BeforeConnect will re-authorize and restart refresh goroutines.
-func (x *Connector) Close() {
+func (x *Connector) Close() error {
 	if x == nil {
-		return
+		return nil
 	}
 
 	x.mu.Lock()
@@ -163,15 +188,22 @@ func (x *Connector) Close() {
 			<-s.done
 		}
 	}
+
+	return nil
 }
 
-// session refreshes the token every 10 minutes until ctx is cancelled.
+// session refreshes the token at the configured interval until ctx is cancelled.
 // Both RDS and DSQL tokens have a 15-minute validity window; refreshing at
-// 10 minutes provides a 5-minute safety margin.
+// 10 minutes (the default) provides a 5-minute safety margin.
 func (x *Connector) session(ctx context.Context, snap *pgx.ConnConfig, s *tokenSession) {
 	defer close(s.done)
 
-	ticker := time.NewTicker(10 * time.Minute)
+	interval := x.connOpts().refreshInterval
+	if interval <= 0 {
+		interval = defaultRefreshInterval
+	}
+
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {
@@ -201,6 +233,10 @@ type Authorizer interface {
 }
 
 func (x *Connector) authorize(ctx context.Context, config *pgx.ConnConfig) (*string, error) {
+	if auth := x.connOpts().authorizer; auth != nil {
+		return auth.Authorize(ctx, config)
+	}
+
 	var auth Authorizer
 
 	switch {

@@ -37,7 +37,7 @@ if err != nil {
 
 ctx := context.TODO()
 // Create a new pgxaws.Connector
-connector, err := pgxaws.Connect(ctx)
+connector, err := pgxaws.NewConnector(ctx)
 if err != nil {
     panic(err)
 }
@@ -78,20 +78,15 @@ Cache query results in DynamoDB using [pgxcache](https://github.com/pgx-contrib/
 
 ```go
 // Create a new cacher
-cacher := &pgxaws.DynamoQueryCacher{
-    Client: dynamodb.NewFromConfig(cfg),
-    Table:  "queries",
-}
+cacher, err := pgxaws.NewDynamoQueryCacher(ctx, "queries")
 
 // create a new querier
-querier := &pgxcache.Querier{
-    Options: &pgxcache.QueryOptions{
-        MaxLifetime: 30 * time.Second,
-        MaxRows:     1,
-    },
-    Cacher:  cacher,
-    Querier: conn,
-}
+querier := pgxcache.New(
+    conn,
+    pgxcache.WithCacher(cacher),
+    pgxcache.WithMaxLifetime(30*time.Second),
+    pgxcache.WithMaxRows(1),
+)
 
 rows, err := querier.Query(context.TODO(), "SELECT * from customer")
 ```
@@ -102,20 +97,15 @@ Cache query results in S3 using [pgxcache](https://github.com/pgx-contrib/pgxcac
 
 ```go
 // Create a new cacher
-cacher := &pgxaws.S3QueryCacher{
-    Client: s3.NewFromConfig(cfg),
-    Bucket: "queries",
-}
+cacher, err := pgxaws.NewS3QueryCacher(ctx, "queries")
 
 // create a new querier
-querier := &pgxcache.Querier{
-    Options: &pgxcache.QueryOptions{
-        MaxLifetime: 30 * time.Second,
-        MaxRows:     1,
-    },
-    Cacher:  cacher,
-    Querier: conn,
-}
+querier := pgxcache.New(
+    conn,
+    pgxcache.WithCacher(cacher),
+    pgxcache.WithMaxLifetime(30*time.Second),
+    pgxcache.WithMaxRows(1),
+)
 
 rows, err := querier.Query(context.TODO(), "SELECT * from customer")
 ```

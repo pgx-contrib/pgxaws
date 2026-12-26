@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/smithy-go/logging"
@@ -11,6 +12,13 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+type staticAuthorizer string
+
+func (s staticAuthorizer) Authorize(context.Context, *pgx.ConnConfig) (*string, error) {
+	v := string(s)
+	return &v, nil
+}
 
 // staticCredentials returns a CredentialsProvider backed by fixed dummy keys.
 // This lets authorize() complete its SigV4 presigning without real AWS access.
@@ -69,7 +77,7 @@ var _ = Describe("Connector", func() {
 	})
 
 	AfterEach(func() {
-		connector.Close()
+		Expect(connector.Close()).To(Succeed())
 	})
 
 	// -------------------------------------------------------------------------
@@ -242,35 +250,64 @@ var _ = Describe("Connector", func() {
 	Describe("Close", func() {
 		It("does not panic on a nil receiver", func() {
 			var nilConn *Connector
-			Expect(nilConn.Close).NotTo(Panic())
+			Expect(nilConn.Close()).To(Succeed())
 		})
 
 		It("does not panic when called before any BeforeConnect", func() {
-			Expect(connector.Close).NotTo(Panic())
+			Expect(connector.Close()).To(Succeed())
 		})
 
 		It("can be called multiple times without panic", func() {
-			connector.Close()
-			Expect(connector.Close).NotTo(Panic())
+			Expect(connector.Close()).To(Succeed())
+			Expect(connector.Close()).To(Succeed())
 		})
 
 		It("clears all sessions and waits for refresh goroutines", func() {
 			Expect(connector.BeforeConnect(ctx, rdsConfig())).To(Succeed())
 			Expect(connector.sessions).To(HaveLen(1))
 
-			connector.Close()
+			Expect(connector.Close()).To(Succeed())
 
 			Expect(connector.sessions).To(BeEmpty())
 		})
 
 		It("allows the connector to be re-initialized after Close", func() {
 			Expect(connector.BeforeConnect(ctx, rdsConfig())).To(Succeed())
-			connector.Close()
+			Expect(connector.Close()).To(Succeed())
 
 			cfg := rdsConfig()
 			Expect(connector.BeforeConnect(ctx, cfg)).To(Succeed())
 			Expect(cfg.Password).NotTo(BeEmpty())
 			Expect(connector.sessions).To(HaveLen(1))
+		})
+	})
+
+	// -------------------------------------------------------------------------
+	Describe("Options", func() {
+		It("applies WithAuthorizer, WithRefreshInterval, and WithLogger while skipping nils", func() {
+			customAuth := staticAuthorizer("custom-token")
+			logger := &captureLogger{}
+			c := &Connector{
+				opts: newConnectorConfig(
+					nil,
+					WithAuthorizer(customAuth),
+					WithAuthorizer(nil),
+					WithRefreshInterval(2*time.Minute),
+					WithRefreshInterval(0),
+					WithLogger(logger),
+					WithLogger(nil),
+				),
+				config: aws.Config{Logger: logger},
+			}
+			defer func() { Expect(c.Close()).To(Succeed()) }()
+
+			Expect(c.connOpts().refreshInterval).To(Equal(2 * time.Minute))
+
+			cfg := &pgx.ConnConfig{}
+			cfg.Host = "custom.internal"
+			cfg.User = "app"
+			Expect(c.BeforeConnect(ctx, cfg)).To(Succeed())
+			Expect(cfg.Password).To(Equal("custom-token"))
 		})
 	})
 

@@ -35,9 +35,10 @@ type DynamoQueryCacher struct {
 	Table string
 }
 
-// NewDynamoQueryCacher creates a new DynamoQueryCacher using the default AWS configuration.
-func NewDynamoQueryCacher(ctx context.Context, table string) (*DynamoQueryCacher, error) {
-	cfg, err := config.LoadDefaultConfig(ctx)
+// NewDynamoQueryCacher creates a new [DynamoQueryCacher] using the default AWS configuration.
+func NewDynamoQueryCacher(ctx context.Context, table string, opts ...CacherOption) (*DynamoQueryCacher, error) {
+	c := newCacherConfig(opts...)
+	cfg, err := config.LoadDefaultConfig(ctx, c.awsOptions...)
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +73,7 @@ func (r *DynamoQueryCacher) Get(ctx context.Context, key *pgxcache.QueryKey) (*p
 		}
 
 		item := &pgxcache.QueryItem{}
-		if err := item.UnmarshalText(row.Data); err != nil {
+		if err := item.UnmarshalBinary(row.Data); err != nil {
 			return nil, err
 		}
 		return item, nil
@@ -100,7 +101,7 @@ func (r *DynamoQueryCacher) Set(ctx context.Context, key *pgxcache.QueryKey, ite
 		return errors.New("pgxaws: query item is nil")
 	}
 
-	data, err := item.MarshalText()
+	data, err := item.MarshalBinary()
 	if err != nil {
 		return err
 	}
@@ -113,6 +114,33 @@ func (r *DynamoQueryCacher) Set(ctx context.Context, key *pgxcache.QueryKey, ite
 
 	client := dynamo.NewFromIface(r.Client)
 	return client.Table(r.Table).Put(row).Run(ctx)
+}
+
+// Delete removes a single cached item from DynamoDB.
+func (r *DynamoQueryCacher) Delete(ctx context.Context, key *pgxcache.QueryKey) error {
+	if r == nil || r.Client == nil {
+		return errors.New("pgxaws: dynamodb client is nil")
+	}
+	if r.Table == "" {
+		return errors.New("pgxaws: dynamodb table is empty")
+	}
+	if key == nil {
+		return errors.New("pgxaws: query key is nil")
+	}
+
+	_, err := r.Client.DeleteItem(ctx, &dynamodb.DeleteItemInput{
+		TableName: aws.String(r.Table),
+		Key: map[string]dynamodbtypes.AttributeValue{
+			"query_id": &dynamodbtypes.AttributeValueMemberS{Value: key.String()},
+		},
+	})
+	return err
+}
+
+// Close implements [pgxcache.QueryCacher]. The AWS SDK v2 DynamoDB client does
+// not require explicit closing, so Close is a no-op returning nil.
+func (r *DynamoQueryCacher) Close() error {
+	return nil
 }
 
 const (
@@ -201,9 +229,10 @@ type S3QueryCacher struct {
 	Bucket string
 }
 
-// NewS3QueryCacher creates a new S3QueryCacher using the default AWS configuration.
-func NewS3QueryCacher(ctx context.Context, bucket string) (*S3QueryCacher, error) {
-	cfg, err := config.LoadDefaultConfig(ctx)
+// NewS3QueryCacher creates a new [S3QueryCacher] using the default AWS configuration.
+func NewS3QueryCacher(ctx context.Context, bucket string, opts ...CacherOption) (*S3QueryCacher, error) {
+	c := newCacherConfig(opts...)
+	cfg, err := config.LoadDefaultConfig(ctx, c.awsOptions...)
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +288,7 @@ func (r *S3QueryCacher) Get(ctx context.Context, key *pgxcache.QueryKey) (*pgxca
 	}
 
 	item := &pgxcache.QueryItem{}
-	if err := item.UnmarshalText(data); err != nil {
+	if err := item.UnmarshalBinary(data); err != nil {
 		return nil, err
 	}
 	return item, nil
@@ -283,7 +312,7 @@ func (r *S3QueryCacher) Set(ctx context.Context, key *pgxcache.QueryKey, item *p
 		return errors.New("pgxaws: query item is nil")
 	}
 
-	data, err := item.MarshalText()
+	data, err := item.MarshalBinary()
 	if err != nil {
 		return err
 	}
@@ -297,6 +326,42 @@ func (r *S3QueryCacher) Set(ctx context.Context, key *pgxcache.QueryKey, item *p
 		},
 	})
 	return err
+}
+
+// Delete removes a single cached item from S3.
+func (r *S3QueryCacher) Delete(ctx context.Context, key *pgxcache.QueryKey) error {
+	if r == nil || r.Client == nil {
+		return errors.New("pgxaws: s3 client is nil")
+	}
+	if r.Bucket == "" {
+		return errors.New("pgxaws: s3 bucket is empty")
+	}
+	if key == nil {
+		return errors.New("pgxaws: query key is nil")
+	}
+
+	_, err := r.Client.DeleteObject(ctx, &s3.DeleteObjectInput{
+		Bucket: aws.String(r.Bucket),
+		Key:    aws.String(key.String()),
+	})
+	if err != nil {
+		var nerr *s3types.NotFound
+		if errors.As(err, &nerr) {
+			return nil
+		}
+		var kerr *s3types.NoSuchKey
+		if errors.As(err, &kerr) {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+// Close implements [pgxcache.QueryCacher]. The AWS SDK v2 S3 client does not
+// require explicit closing, so Close is a no-op returning nil.
+func (r *S3QueryCacher) Close() error {
+	return nil
 }
 
 // Reset deletes all objects from the S3 cache bucket.

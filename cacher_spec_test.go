@@ -59,6 +59,11 @@ var _ = Describe("DynamoQueryCacher", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(valid.Set(ctx, nil, item, time.Minute)).To(HaveOccurred())
 			Expect(valid.Set(ctx, key, nil, time.Minute)).To(HaveOccurred())
+			Expect(valid.Delete(ctx, nil)).To(HaveOccurred())
+			Expect(nilCacher.Delete(ctx, key)).To(HaveOccurred())
+			Expect(empty.Delete(ctx, key)).To(HaveOccurred())
+			Expect(noTable.Delete(ctx, key)).To(HaveOccurred())
+			Expect(valid.Close()).To(Succeed())
 		})
 	})
 
@@ -66,7 +71,7 @@ var _ = Describe("DynamoQueryCacher", func() {
 	Describe("Unit (HTTP stub)", func() {
 		It("returns nil on Get when DynamoDB item is expired client-side", func() {
 			item := &pgxcache.QueryItem{CommandTag: "SELECT"}
-			raw, err := item.MarshalText()
+			raw, err := item.MarshalBinary()
 			Expect(err).NotTo(HaveOccurred())
 
 			expired := time.Now().UTC().Add(-time.Minute).Unix()
@@ -94,7 +99,7 @@ var _ = Describe("DynamoQueryCacher", func() {
 
 		It("returns item on Get when DynamoDB item has not expired", func() {
 			item := &pgxcache.QueryItem{CommandTag: "SELECT"}
-			raw, err := item.MarshalText()
+			raw, err := item.MarshalBinary()
 			Expect(err).NotTo(HaveOccurred())
 
 			future := time.Now().UTC().Add(time.Minute).Unix()
@@ -241,6 +246,11 @@ var _ = Describe("S3QueryCacher", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(valid.Set(ctx, nil, item, time.Minute)).To(HaveOccurred())
 			Expect(valid.Set(ctx, key, nil, time.Minute)).To(HaveOccurred())
+			Expect(valid.Delete(ctx, nil)).To(HaveOccurred())
+			Expect(nilCacher.Delete(ctx, key)).To(HaveOccurred())
+			Expect(empty.Delete(ctx, key)).To(HaveOccurred())
+			Expect(noBucket.Delete(ctx, key)).To(HaveOccurred())
+			Expect(valid.Close()).To(Succeed())
 		})
 	})
 
@@ -265,7 +275,7 @@ var _ = Describe("S3QueryCacher", func() {
 
 		It("handles RFC3339Nano expiration metadata on Get", func() {
 			item := &pgxcache.QueryItem{CommandTag: "SELECT"}
-			raw, err := item.MarshalText()
+			raw, err := item.MarshalBinary()
 			Expect(err).NotTo(HaveOccurred())
 
 			future := time.Now().UTC().Add(time.Minute).Format(time.RFC3339Nano)
