@@ -2,6 +2,7 @@ package pgxaws
 
 import (
 	"context"
+	"fmt"
 	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -20,6 +21,25 @@ func staticCredentials() aws.CredentialsProvider {
 			SecretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
 		}, nil
 	})
+}
+
+type captureLogger struct {
+	mu   sync.Mutex
+	logs []string
+}
+
+func (l *captureLogger) Logf(_ logging.Classification, format string, v ...any) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.logs = append(l.logs, fmt.Sprintf(format, v...))
+}
+
+func (l *captureLogger) entries() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]string, len(l.logs))
+	copy(out, l.logs)
+	return out
 }
 
 // rdsConfig returns a ConnConfig pointing at a fake RDS host.
@@ -54,6 +74,15 @@ var _ = Describe("Connector", func() {
 
 	// -------------------------------------------------------------------------
 	Describe("BeforeConnect guard conditions", func() {
+		It("returns an error when receiver is nil", func() {
+			var nilConn *Connector
+			Expect(nilConn.BeforeConnect(ctx, rdsConfig())).To(MatchError(ContainSubstring("connector is nil")))
+		})
+
+		It("returns an error when conn config is nil", func() {
+			Expect(connector.BeforeConnect(ctx, nil)).To(MatchError(ContainSubstring("conn config is nil")))
+		})
+
 		It("returns nil and leaves password empty when user is not set", func() {
 			cfg := rdsConfig()
 			cfg.User = ""
@@ -78,6 +107,21 @@ var _ = Describe("Connector", func() {
 			err := connector.BeforeConnect(ctx, cfg)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("db.example.com"))
+		})
+
+		It("safely logs error messages containing format verbs", func() {
+			logger := &captureLogger{}
+			connector.config.Logger = logger
+
+			cfg := &pgx.ConnConfig{}
+			cfg.Host = "bad%s%v.example.com"
+			cfg.User = "testuser"
+
+			err := connector.BeforeConnect(ctx, cfg)
+			Expect(err).To(HaveOccurred())
+			Expect(logger.entries()).To(HaveLen(1))
+			Expect(logger.entries()[0]).To(ContainSubstring("bad%s%v.example.com"))
+			Expect(logger.entries()[0]).NotTo(ContainSubstring("MISSING"))
 		})
 	})
 
@@ -112,6 +156,33 @@ var _ = Describe("Connector", func() {
 			_, err := connector.authorize(ctx, cfg)
 			Expect(err).To(MatchError(ContainSubstring(`"postgres.internal"`)))
 		})
+
+		It("defaults port to 5432 in RDSAuth when port is 0", func() {
+			auth := &RDSAuth{Config: &connector.config}
+			cfg := rdsConfig()
+			cfg.Port = 0
+
+			token, err := auth.Authorize(ctx, cfg)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(token).NotTo(BeNil())
+			Expect(*token).To(ContainSubstring(":5432"))
+		})
+
+		It("returns errors on nil config in RDSAuth and DSQLAuth", func() {
+			rds := &RDSAuth{}
+			_, err := rds.Authorize(ctx, rdsConfig())
+			Expect(err).To(HaveOccurred())
+			rds.Config = &connector.config
+			_, err = rds.Authorize(ctx, nil)
+			Expect(err).To(HaveOccurred())
+
+			dsql := &DSQLAuth{}
+			_, err = dsql.Authorize(ctx, rdsConfig())
+			Expect(err).To(HaveOccurred())
+			dsql.Config = &connector.config
+			_, err = dsql.Authorize(ctx, nil)
+			Expect(err).To(HaveOccurred())
+		})
 	})
 
 	// -------------------------------------------------------------------------
@@ -123,12 +194,12 @@ var _ = Describe("Connector", func() {
 			Expect(cfg.Password).NotTo(BeEmpty())
 		})
 
-		It("marks the connector as initialized and starts the session goroutine", func() {
+		It("creates a session entry for the endpoint and starts refresh", func() {
 			Expect(connector.BeforeConnect(ctx, rdsConfig())).To(Succeed())
-			Expect(connector.initialized).To(BeTrue())
+			Expect(connector.sessions).To(HaveLen(1))
 		})
 
-		It("reuses the cached token on subsequent calls without re-authorizing", func() {
+		It("reuses the cached token on subsequent calls for the same host, port, and user", func() {
 			cfg1 := rdsConfig()
 			Expect(connector.BeforeConnect(ctx, cfg1)).To(Succeed())
 			first := cfg1.Password
@@ -137,10 +208,43 @@ var _ = Describe("Connector", func() {
 			Expect(connector.BeforeConnect(ctx, cfg2)).To(Succeed())
 			Expect(cfg2.Password).To(Equal(first))
 		})
+
+		It("isolates cached tokens by host, port, and user", func() {
+			writer := rdsConfig()
+			writer.Host = "writer.cluster.us-east-1.rds.amazonaws.com"
+			Expect(connector.BeforeConnect(ctx, writer)).To(Succeed())
+
+			reader := rdsConfig()
+			reader.Host = "reader.cluster.us-east-1.rds.amazonaws.com"
+			Expect(connector.BeforeConnect(ctx, reader)).To(Succeed())
+
+			otherUser := rdsConfig()
+			otherUser.Host = writer.Host
+			otherUser.User = "readonly"
+			Expect(connector.BeforeConnect(ctx, otherUser)).To(Succeed())
+
+			Expect(writer.Password).To(ContainSubstring("writer.cluster.us-east-1.rds.amazonaws.com"))
+			Expect(reader.Password).To(ContainSubstring("reader.cluster.us-east-1.rds.amazonaws.com"))
+			Expect(otherUser.Password).To(ContainSubstring("DBUser=readonly"))
+			Expect(connector.sessions).To(HaveLen(3))
+		})
+
+		It("does not race when caller mutates ConnConfig after BeforeConnect", func() {
+			cfg := rdsConfig()
+			Expect(connector.BeforeConnect(ctx, cfg)).To(Succeed())
+			cfg.Host = "mutated.example.com"
+			cfg.User = "mutated"
+			cfg.Port = 9999
+		})
 	})
 
 	// -------------------------------------------------------------------------
 	Describe("Close", func() {
+		It("does not panic on a nil receiver", func() {
+			var nilConn *Connector
+			Expect(nilConn.Close).NotTo(Panic())
+		})
+
 		It("does not panic when called before any BeforeConnect", func() {
 			Expect(connector.Close).NotTo(Panic())
 		})
@@ -150,15 +254,13 @@ var _ = Describe("Connector", func() {
 			Expect(connector.Close).NotTo(Panic())
 		})
 
-		It("clears the token and resets the initialized flag", func() {
+		It("clears all sessions and waits for refresh goroutines", func() {
 			Expect(connector.BeforeConnect(ctx, rdsConfig())).To(Succeed())
-			Expect(connector.initialized).To(BeTrue())
-			Expect(connector.token.Load()).NotTo(BeNil())
+			Expect(connector.sessions).To(HaveLen(1))
 
 			connector.Close()
 
-			Expect(connector.initialized).To(BeFalse())
-			Expect(connector.token.Load()).To(BeNil())
+			Expect(connector.sessions).To(BeEmpty())
 		})
 
 		It("allows the connector to be re-initialized after Close", func() {
@@ -168,13 +270,13 @@ var _ = Describe("Connector", func() {
 			cfg := rdsConfig()
 			Expect(connector.BeforeConnect(ctx, cfg)).To(Succeed())
 			Expect(cfg.Password).NotTo(BeEmpty())
-			Expect(connector.initialized).To(BeTrue())
+			Expect(connector.sessions).To(HaveLen(1))
 		})
 	})
 
 	// -------------------------------------------------------------------------
-	Describe("concurrent BeforeConnect", func() {
-		It("handles concurrent calls safely and spawns exactly one session goroutine", func() {
+	Describe("concurrent BeforeConnect and Close", func() {
+		It("handles concurrent calls safely and spawns one session per key", func() {
 			const goroutines = 20
 
 			var (
@@ -198,7 +300,23 @@ var _ = Describe("Connector", func() {
 			wg.Wait()
 
 			Expect(errs).To(BeEmpty())
-			Expect(connector.initialized).To(BeTrue())
+			Expect(connector.sessions).To(HaveLen(1))
+		})
+
+		It("handles concurrent BeforeConnect and Close without races", func() {
+			var wg sync.WaitGroup
+			for i := 0; i < 10; i++ {
+				wg.Add(2)
+				go func() {
+					defer wg.Done()
+					_ = connector.BeforeConnect(ctx, rdsConfig())
+				}()
+				go func() {
+					defer wg.Done()
+					connector.Close()
+				}()
+			}
+			wg.Wait()
 		})
 	})
 })
