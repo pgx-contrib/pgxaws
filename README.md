@@ -10,7 +10,7 @@
 
 AWS IAM authentication for [pgx v5](https://github.com/jackc/pgx), supporting Amazon RDS and Aurora DSQL connections.
 
-> Looking for DynamoDB or S3 query caching? Those backends moved to [`github.com/pgx-contrib/pgxcache/aws`](https://github.com/pgx-contrib/pgxcache/tree/main/aws).
+> Looking for DynamoDB or S3 query caching? Those backends moved to [`github.com/pgx-contrib/pgxcache/pgxdynamo`](https://github.com/pgx-contrib/pgxcache/tree/main/pgxdynamo) and [`github.com/pgx-contrib/pgxcache/pgxs3`](https://github.com/pgx-contrib/pgxcache/tree/main/pgxs3).
 
 ## Features
 
