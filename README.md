@@ -17,6 +17,7 @@ AWS IAM authentication for [pgx v5](https://github.com/jackc/pgx), supporting Am
 - **IAM Authentication** for Amazon RDS and Aurora DSQL via `pgx.ConnConfig.BeforeConnect`
 - **Automatic token refresh** — per-endpoint tokens are renewed every 10 minutes in the background (configurable via `WithRefreshInterval`)
 - **Functional `Option` API** — `WithAWSOptions`, `WithAuthorizer`, `WithRefreshInterval`, `WithLogger`
+- **Pluggable `Authorizer` interface** — includes built-in `RDSAuth` and `DSQLAuth` implementations
 
 ## Installation
 
@@ -77,12 +78,8 @@ for rows.Next() {
 
 ### DevContainer
 
-Open in VS Code with the Dev Containers extension. The environment provides Go,
-PostgreSQL 18, and Nix automatically.
-
-```
-PGX_DATABASE_URL=postgres://vscode@postgres:5432/pgxaws?sslmode=disable
-```
+Open in VS Code with the Dev Containers extension. The environment provides Go
+and Nix automatically.
 
 ### Nix
 
@@ -94,13 +91,11 @@ go tool ginkgo run -r
 ### Run tests
 
 ```bash
-# Unit tests only (no database required)
-go tool ginkgo run -r --race
-
-# With integration tests
-export PGX_DATABASE_URL="postgres://localhost/pgxaws?sslmode=disable"
+# All Ginkgo specs are unit tests (no database required)
 go tool ginkgo run -r --race
 ```
+
+`PGX_DATABASE_URL` is only read by `ExampleNewConnector` (not run as a Ginkgo spec).
 
 ## License
 
